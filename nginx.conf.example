@@ -1,0 +1,58 @@
+# 心象实验室 · Nginx 反向代理示例
+#
+# 作用：让访客看到的是你自己的域名，而不是服务器地址。
+# 如果还要把 *.apps.workbuddy.host 藏在后面，把 proxy_pass 指向上游域名，
+# 并把 Host 头改成上游域名，详见 docs/short-domain.md。
+#
+# 用法：
+#   1. 把 xinxiang.example.com 全部替换成你的域名
+#   2. 放到 /etc/nginx/conf.d/psyche-lab.conf
+#   3. sudo certbot --nginx -d 你的域名
+#   4. sudo nginx -t && sudo systemctl reload nginx
+
+upstream psyche_lab {
+    server 127.0.0.1:8787;
+    keepalive 16;
+}
+
+server {
+    listen 80;
+    server_name xinxiang.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name xinxiang.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/xinxiang.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/xinxiang.example.com/privkey.pem;
+
+    # 上传题库时请求体可能较大
+    client_max_body_size 8m;
+
+    # 不要对外暴露技术栈
+    server_tokens off;
+    proxy_hide_header X-Powered-By;
+
+    location / {
+        proxy_pass http://psyche_lab;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 120s;   # AI 生成题库可能较慢
+    }
+
+    # 静态资源长缓存
+    location /assets/ {
+        proxy_pass http://psyche_lab;
+        proxy_set_header Host $host;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+}
